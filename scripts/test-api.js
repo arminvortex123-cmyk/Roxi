@@ -72,6 +72,7 @@ async function main() {
       OPENROUTER_API_KEY: '',
       OTP_PER_PHONE_PER_HOUR: '3',
       OTP_PER_IP_PER_HOUR: '40',
+      OTP_RESEND_SECONDS: '1',
       AI_DAILY_LIMIT: '2',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -242,6 +243,7 @@ async function main() {
       assert.strictEqual(res.status, 200);
       const after = await call('/api/auth/me', { cookie });
       assert.strictEqual(after.status, 401);
+      await new Promise((r) => setTimeout(r, 1100));
       const newSession = await call('/api/auth/request-code', { method: 'POST', body: { phone: '09121234567' } });
       assert.strictEqual(newSession.status, 200);
       assert.strictEqual(newSession.data.isNewUser, true);
