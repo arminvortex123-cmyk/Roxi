@@ -149,7 +149,7 @@ app.post('/api/auth/request-code', rateLimit({ windowMs: 10 * 60 * 1000, max: 30
 
   db.purgeExpiredOtp();
   const code = auth.generateOtpCode();
-  db.insertOtp({ phone, codeHash: auth.hashOtpCode(phone, code), expiresAt: nowMs + config.otpTtlSeconds * 1000 });
+  db.insertOtp({ phone, name, codeHash: auth.hashOtpCode(phone, code), expiresAt: nowMs + config.otpTtlSeconds * 1000 });
   db.logOtpSend({ phone, ip });
 
   const delivery = await sms.sendVerificationCode(phone, code);
@@ -210,6 +210,7 @@ app.post('/api/auth/verify', rateLimit({ windowMs: 10 * 60 * 1000, max: 60, keyP
 
   db.consumeOtp(otp.id);
   let name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : '';
+  if (!name && otp.name) name = otp.name;
   let user = db.findUserByPhone(phone);
   if (!user) {
     user = db.createUser({ name, phone });
