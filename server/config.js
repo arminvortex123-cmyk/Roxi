@@ -87,9 +87,9 @@ const config = {
 };
 
 /** آیا کد OTP می‌تواند در پاسخ HTTP برگردد؟ فقط در حالت توسعه/دموی بدون سرویس پیامک. */
-config.exposeDevOtp =
-  process.env.EXPOSE_DEV_OTP === 'true' ||
-  (process.env.EXPOSE_DEV_OTP !== 'false' && !config.isProduction);
+// کد تست فقط وقتی برگردانده می‌شود که هیچ سرویس پیامک واقعی پیکربندی نشده باشد
+// (delivery.dev) و این گزینه صریحاً خاموش نشده باشد. با پیکربندی پیامک، هرگز کد برنمی‌گردد.
+config.exposeDevOtp = process.env.EXPOSE_DEV_OTP !== 'false';
 
 if (!config.sessionSecretFromEnv) {
   console.warn('[roxi] SESSION_SECRET تنظیم نشده؛ یک کلید موقت ساخته شد و با ری‌استارت نشست‌ها باطل می‌شوند.');
