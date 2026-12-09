@@ -1,786 +1,760 @@
 'use strict';
-/* ROXI — کلاینت: ورود با OTP، گفتگوهای سرور، حافظه، صدا و کلمه‌ی بیدارباش */
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+/* ROXI — نسخه ۳: طراحی orb + منوی کشویی، با حساب کاربری و ذخیره‌سازی روی سرور */
 
-const store = {
-  get(key, fallback) {
-    try {
-      const raw = localStorage.getItem(`roxi_${key}`);
-      return raw === null ? fallback : JSON.parse(raw);
-    } catch { return fallback; }
-  },
-  set(key, value) {
-    try { localStorage.setItem(`roxi_${key}`, JSON.stringify(value)); } catch { /* حافظه پر است */ }
-  },
-  del(key) {
-    try { localStorage.removeItem(`roxi_${key}`); } catch { /* بی‌اهمیت */ }
-  },
+const $ = (sel) => document.querySelector(sel);
+const chatEl = $('#chat');
+const inputEl = $('#input');
+const sendBtn = $('#send');
+const dlg = $('#dlg');
+
+const DOTS = '<span class="dots"><span></span><span></span><span></span></span>';
+const MODES = {
+  chat: { n: '', ph: 'با روکسی حرف بزن...' },
+  code: { n: 'حالت کد', ph: 'کدت را بنویس یا بچسبان، یا بگو چی بسازم...' },
+  convert: { n: 'حالت تبدیل', ph: 'متن، کد یا واحد را بنویس و بگو به چه تبدیل شود...' },
 };
 
 const state = {
   user: null,
+  mode: 'chat',
   chats: [],
+  currentId: null,
+  messages: [],
   memories: [],
   contacts: [],
-  chatId: null,
-  mode: store.get('mode', 'chat'),
-  history: [],
+  usage: { usedToday: 0, dailyLimit: 0 },
+  aiConfigured: false,
+  wakeOn: false,
+  pendingLogin: null,
+  resendTimer: null,
   busy: false,
-  pendingPhone: '',
-  usage: null,
-  timer: null,
-  installEvent: null,
 };
 
-const prefs = {
-  model: store.get('model', 'openai/gpt-oss-120b'),
-  voiceName: store.get('voice', ''),
-  autoSpeak: store.get('autoSpeak', false),
-  reduceMotion: store.get('reduceMotion', false),
+const EMPTY_HTML = $('#empty').outerHTML;
+
+const lsGet = (key, fallback) => {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value;
+  } catch {
+    return fallback;
+  }
+};
+const lsSet = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* حالت ناشناس یا حافظه‌ی پر */
+  }
 };
 
-/* --------------------------------- ابزارها -------------------------------- */
+/* ------------------------------- ارتباط با سرور --------------------------- */
 
-function toast(text, ms = 2600) {
-  const el = $('#toast');
-  el.textContent = text;
-  el.hidden = false;
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => { el.hidden = true; }, ms);
-}
-
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  let data = null;
-  try { data = await res.json(); } catch { /* پاسخ بدون بدنه */ }
+async function api(path, options = {}) {
+  const init = { method: options.method || 'GET', credentials: 'same-origin', headers: {} };
+  if (options.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(options.body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    const offline = new Error('اتصال به سرور برقرار نشد. اینترنت را بررسی کنید.');
+    offline.status = 0;
+    throw offline;
+  }
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
   if (!res.ok) {
-    const error = new Error((data && data.error) || 'ارتباط با سرور برقرار نشد.');
+    const error = new Error(data.error || 'خطا در ارتباط با سرور (' + res.status + ')');
     error.status = res.status;
-    error.code = data && data.code;
+    error.code = data.code;
     error.data = data;
     throw error;
   }
-  return data || {};
+  return data;
 }
 
-const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[ch]));
+/* --------------------------------- نمایش ---------------------------------- */
 
-/* رندر سبک مارک‌داون: کد، بلوک کد، پررنگ، خط جدید */
+function escapeHtml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function md(text) {
-  const safe = escapeHtml(text);
-  const blocks = [];
-  let out = safe.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-    blocks.push(`<pre><code>${code.replace(/\n$/, '')}</code></pre>`);
-    return `\u0000${blocks.length - 1}\u0000`;
-  });
-  out = out
-    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br>');
-  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[Number(i)]);
+  let out = escapeHtml(text);
+  out = out.replace(/```(?:\w+)?\n?([\s\S]*?)```/g, (m, code) => '<pre><button class="cp" type="button">کپی</button><code>' + code.trim() + '</code></pre>');
+  out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  return out
+    .split(/(<pre>[\s\S]*?<\/pre>)/)
+    .map((part) => (part.startsWith('<pre>') ? part : part.replace(/\n/g, '<br>')))
+    .join('');
 }
 
-const normalizePhoneInput = (raw) => String(raw)
-  .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-  .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-  .replace(/[\s\-()]/g, '');
-
-/* ---------------------------------- ورود --------------------------------- */
-
-function showAuth(message = '') {
-  state.user = null;
-  state.chatId = null;
-  state.history = [];
-  $('#app').hidden = true;
-  $('#auth').hidden = false;
-  closeDrawer();
-  $('#authError').textContent = message;
-  setTimeout(() => $('#authPhone').focus(), 60);
+function scrollBottom() {
+  chatEl.scrollTop = chatEl.scrollHeight;
 }
 
-function showApp() {
-  $('#auth').hidden = true;
-  $('#app').hidden = false;
+function addMsg(role, html, extraClass = '') {
+  const empty = $('#empty');
+  if (empty) empty.remove();
+  const node = document.createElement('div');
+  node.className = 'msg ' + role + (extraClass ? ' ' + extraClass : '');
+  node.innerHTML = html;
+  chatEl.appendChild(node);
+  scrollBottom();
+  return node;
 }
 
-function startCountdown(seconds) {
-  clearInterval(state.timer);
-  let left = seconds;
-  const timerEl = $('#otpTimer');
-  const resendBtn = $('#resend');
-  resendBtn.disabled = true;
-  const paint = () => {
-    const m = Math.floor(left / 60);
-    const s = left % 60;
-    timerEl.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    if (left <= 0) {
-      clearInterval(state.timer);
-      timerEl.textContent = 'کد منقضی شد';
-      resendBtn.disabled = false;
-      return;
-    }
-    left -= 1;
-  };
-  paint();
-  state.timer = setInterval(paint, 1000);
+function renderChat() {
+  chatEl.innerHTML = state.messages.length ? '' : EMPTY_HTML;
+  for (const message of state.messages) {
+    if (message.role === 'user') addMsg('user', md(message.content));
+    else if (message.role === 'assistant' && message.content) addMsg('bot', md(message.content));
+  }
+  scrollBottom();
 }
 
-async function requestCode({ resend = false } = {}) {
-  const phone = normalizePhoneInput($('#authPhone').value);
-  const name = $('#authName').value.trim();
-  const errEl = $('#authError');
-  errEl.textContent = '';
-  if (!/^(?:\+98|0098|98|0)?9\d{9}$/.test(phone)) {
-    errEl.textContent = 'شماره موبایل معتبر نیست. نمونه: 09121234567';
+function setBusy(busy) {
+  state.busy = busy;
+  document.body.classList.toggle('busy', busy);
+  sendBtn.disabled = busy;
+  $('#status').textContent = busy ? 'در حال فکر کردن...' : state.wakeOn ? 'می‌گوید «روکسی ...»' : 'آماده';
+}
+
+function renderUsage() {
+  const el = $('#dusage');
+  if (!state.user) {
+    el.textContent = '';
     return;
   }
-  const btn = $('#sendCode');
-  btn.disabled = true;
-  btn.textContent = resend ? 'در حال ارسال…' : 'در حال ارسال کد…';
-  try {
-    const data = await api('/auth/request-code', { method: 'POST', body: { phone, name } });
-    state.pendingPhone = phone;
-    $('#phoneEcho').textContent = phone;
-    $('#phoneForm').hidden = true;
-    $('#otpForm').hidden = false;
-    $('#authSub').textContent = 'کد پیامک‌شده را وارد کن.';
-    $('#otpCode').value = '';
-    $('#otpCode').focus();
-    startCountdown(data.resendIn || 60);
-    if (data.dev && data.devCode) {
-      const notice = $('#authNotice');
-      notice.hidden = false;
-      notice.innerHTML = `${escapeHtml(data.notice || 'حالت تست')}<span class="devcode">${escapeHtml(data.devCode)}</span>`;
-    }
-    toast('کد تأیید ارسال شد.');
-  } catch (error) {
-    errEl.textContent = error.message;
-    if (error.code === 'too_soon' && error.data && error.data.retryAfter) {
-      $('#otpForm').hidden = false;
-      $('#phoneForm').hidden = true;
-      $('#phoneEcho').textContent = phone;
-      state.pendingPhone = phone;
-      startCountdown(error.data.retryAfter);
-    }
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'ارسال کد تأیید';
+  const limit = Number(state.usage.dailyLimit) || 0;
+  const used = Number(state.usage.usedToday) || 0;
+  el.textContent = limit > 0 ? 'سهم امروز: ' + used + ' از ' + limit + ' پیام' : 'سهم امروز: ' + used + ' پیام';
+}
+
+function actionHtml(action) {
+  if (!action || !action.phone) return '';
+  const phone = escapeHtml(String(action.phone).replace(/[^\d+]/g, ''));
+  if (action.type === 'call') {
+    return '<a class="act" href="tel:' + phone + '">تماس با ' + phone + '</a>';
   }
+  const body = action.body ? '?body=' + encodeURIComponent(action.body) : '';
+  return '<a class="act" href="sms:' + phone + body + '">باز کردن پیام برای ' + phone + '</a>';
 }
 
-async function verifyCode() {
-  const code = normalizePhoneInput($('#otpCode').value);
-  const errEl = $('#authError');
-  errEl.textContent = '';
-  if (!/^\d{6}$/.test(code)) {
-    errEl.textContent = 'کد تأیید باید ۶ رقم باشد.';
-    return;
-  }
-  const btn = $('#verifyCode');
-  btn.disabled = true;
-  btn.textContent = 'در حال بررسی…';
-  try {
-    const data = await api('/auth/verify', {
-      method: 'POST',
-      body: { phone: state.pendingPhone, code, name: $('#authName').value.trim() },
-    });
-    state.user = data.user;
-    clearInterval(state.timer);
-    $('#authNotice').hidden = true;
-    await enterApp();
-  } catch (error) {
-    errEl.textContent = error.message;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'تأیید و ورود';
-  }
+/* --------------------------------- حالت‌ها -------------------------------- */
+
+function setMode(mode, options = {}) {
+  const next = MODES[mode] ? mode : 'chat';
+  state.mode = next;
+  lsSet('roxi_mode', next);
+  inputEl.placeholder = MODES[next].ph;
+  const badge = $('#modebadge');
+  badge.textContent = MODES[next].n ? MODES[next].n + ' ✕' : '';
+  badge.hidden = !MODES[next].n;
+  document.querySelectorAll('[data-mode]').forEach((btn) => btn.classList.toggle('on', btn.dataset.mode === next));
+  if (!options.silent) closeDrawer();
 }
 
-/* ---------------------------------- اپ ----------------------------------- */
-
-async function enterApp() {
-  showApp();
-  $('#userName').textContent = state.user.name || 'کاربر روکسی';
-  $('#userPhone').textContent = state.user.phone;
-  updateUsage();
-  applyPrefs();
-  await loadWorkspace();
-}
-
-async function loadWorkspace() {
-  try {
-    const [chats, memories, contacts] = await Promise.all([
-      api('/chats'),
-      api('/memories'),
-      api('/contacts'),
-    ]);
-    state.chats = chats.chats || [];
-    state.memories = memories.memories || [];
-    state.contacts = contacts.contacts || [];
-    renderChatList();
-    fillSettings();
-  } catch (error) {
-    if (error.status === 401) showAuth('نشست شما منقضی شده است. دوباره وارد شوید.');
-    else toast(error.message);
-  }
-}
-
-function updateUsage() {
-  const el = $('#usage');
-  if (!state.usage) {
-    el.textContent = 'گفتگوها، حافظه و مخاطبین روی سرور ذخیره می‌شوند.';
-    return;
-  }
-  el.textContent = `پیام امروز: ${state.usage.used} از ${state.usage.limit}`;
-}
-
-function setBusy(value) {
-  state.busy = value;
-  document.body.classList.toggle('busy', value);
-  $('#send').disabled = value;
-  $('#status').textContent = value ? 'در حال فکر کردن…' : 'آماده';
-}
-
-function hideWelcome() {
-  const welcome = $('#welcome');
-  if (welcome) welcome.remove();
-}
-
-function scrollDown() {
-  const main = $('#chat');
-  main.scrollTop = main.scrollHeight;
-}
-
-function addBubble(role, html) {
-  hideWelcome();
-  const el = document.createElement('div');
-  el.className = `msg ${role}`;
-  el.innerHTML = html;
-  $('#chat').appendChild(el);
-  scrollDown();
-  return el;
-}
-
-function renderChat(history) {
-  const main = $('#chat');
-  main.innerHTML = '';
-  if (!history.length) {
-    main.innerHTML = $('#welcome') ? '' : '';
-    main.innerHTML = `
-      <div class="empty" id="welcome">
-        <div class="orb"></div>
-        <h2>سلام، من روکسی‌ام</h2>
-        <p>هر چیزی بپرسی، جواب می‌دهم. می‌توانی حالت «کد» یا «تبدیل» را هم انتخاب کنی.</p>
-        <div class="chips">
-          <button class="chip" data-s="یک جمله‌ی انگیزشی برای شروع روز بنویس">جمله‌ی انگیزشی</button>
-          <button class="chip" data-s="یک تابع پایتون برای معکوس کردن رشته بنویس">نمونه کد</button>
-          <button class="chip" data-s="۵ ایده برای یک اپلیکیشن موبایل بده">ایده‌ی اپ</button>
-        </div>
-      </div>`;
-    return;
-  }
-  for (const message of history) {
-    if (message.role === 'user') addBubble('user', md(message.content));
-    else addBubble('bot', md(message.content));
-  }
-}
-
-function actionsHtml(actions) {
-  if (!Array.isArray(actions) || !actions.length) return '';
-  return actions.map((action) => {
-    if (action.type === 'sms') {
-      return `<a class="act" href="sms:${encodeURIComponent(action.phone)}?body=${encodeURIComponent(action.body || '')}">📩 ارسال پیامک به ${escapeHtml(action.phone)}</a>`;
-    }
-    if (action.type === 'call') {
-      return `<a class="act" href="tel:${encodeURIComponent(action.phone)}">📞 تماس با ${escapeHtml(action.phone)}</a>`;
-    }
-    return '';
-  }).join('');
-}
-
-async function ask(rawText, viaVoice = false) {
-  const text = String(rawText || '').trim();
-  if (!text || state.busy) return;
-  $('#input').value = '';
-  autoGrow();
-  addBubble('user', md(text));
-  state.history.push({ role: 'user', content: text });
-  const bubble = addBubble('bot', '<span class="dots"><span></span><span></span><span></span></span>');
-  setBusy(true);
-  try {
-    const data = await api('/chat', {
-      method: 'POST',
-      body: { chatId: state.chatId, text, mode: state.mode, model: prefs.model },
-    });
-    state.chatId = data.chatId;
-    state.history.push({ role: 'assistant', content: data.reply });
-    bubble.innerHTML = md(data.reply) + actionsHtml(data.actions);
-    state.usage = { used: data.usedToday, limit: data.dailyLimit };
-    updateUsage();
-    if (data.mode) setMode(data.mode, false);
-    state.chatsStale = true;
-    if (prefs.autoSpeak || viaVoice) speak(data.reply);
-  } catch (error) {
-    bubble.classList.add('err');
-    bubble.textContent = error.message;
-    if (error.status === 401) {
-      showAuth('نشست شما منقضی شده است. دوباره وارد شوید.');
-    } else if (error.code === 'daily_limit') {
-      state.usage = { used: error.data.limit, limit: error.data.limit };
-      updateUsage();
-    }
-  } finally {
-    setBusy(false);
-    scrollDown();
-  }
-}
-
-function setMode(mode, notify = true) {
-  state.mode = ['chat', 'code', 'convert'].includes(mode) ? mode : 'chat';
-  store.set('mode', state.mode);
-  $$('.mode[data-mode]').forEach((btn) => {
-    const on = btn.dataset.mode === state.mode;
-    btn.classList.toggle('on', on);
-    btn.setAttribute('aria-selected', String(on));
-  });
-  $$('.mode[data-dmode]').forEach((btn) => btn.classList.toggle('on', btn.dataset.dmode === state.mode));
-  if (notify) {
-    const labels = { chat: 'حالت گفتگو', code: 'حالت کد', convert: 'حالت تبدیل' };
-    toast(labels[state.mode]);
-  }
-}
-
-/* ------------------------------ گفتگوهای من ------------------------------- */
+/* -------------------------------- گفتگوها -------------------------------- */
 
 function renderChatList() {
   const list = $('#chatlist');
+  list.innerHTML = '';
   if (!state.chats.length) {
-    list.innerHTML = '<small>هنوز گفتگویی ذخیره نشده است.</small>';
+    const empty = document.createElement('small');
+    empty.textContent = state.user ? 'هنوز گفتگویی ذخیره نشده.' : 'برای دیدن گفتگوها وارد شوید.';
+    list.append(empty);
     return;
   }
-  list.innerHTML = '';
   for (const chat of state.chats) {
     const row = document.createElement('div');
     row.className = 'crow';
+
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'ctitle';
-    open.textContent = chat.title || 'گفتگوی بدون عنوان';
+    let when = '';
+    const stamp = chat.updated_at || chat.created_at;
+    if (stamp) {
+      const date = new Date(String(stamp).replace(' ', 'T') + (String(stamp).includes('Z') ? '' : 'Z'));
+      if (!Number.isNaN(date.getTime())) when = ' | ' + date.toLocaleDateString('fa-IR');
+    }
+    open.textContent = (chat.title || 'گفتگوی بی‌نام') + when;
     open.addEventListener('click', () => openChat(chat.id));
+
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'cdel';
-    del.textContent = '✕';
-    del.title = 'حذف گفتگو';
-    del.addEventListener('click', () => removeChat(chat.id));
+    del.textContent = 'حذف';
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeChat(chat.id);
+    });
+
     row.append(open, del);
-    list.appendChild(row);
+    list.append(row);
   }
 }
 
-async function refreshChats() {
-  try {
-    const data = await api('/chats');
-    state.chats = data.chats || [];
-    state.chatsStale = false;
+async function loadChats() {
+  if (!state.user) {
+    state.chats = [];
     renderChatList();
-  } catch { /* بی‌صدا */ }
+    return;
+  }
+  try {
+    const data = await api('/api/chats');
+    state.chats = Array.isArray(data.chats) ? data.chats : [];
+  } catch {
+    state.chats = [];
+  }
+  renderChatList();
 }
 
 async function openChat(id) {
   try {
-    const data = await api(`/chats/${id}`);
-    state.chatId = data.chat.id;
-    state.history = (data.messages || []).map(({ role, content }) => ({ role, content }));
-    renderChat(state.history);
-    if (data.chat.mode) setMode(data.chat.mode, false);
-    $('#chatsDlg').close();
-    scrollDown();
+    const data = await api('/api/chats/' + encodeURIComponent(id));
+    state.currentId = id;
+    state.messages = (data.messages || []).map((message) => ({ role: message.role, content: message.content }));
+    if (data.chat && data.chat.mode) setMode(data.chat.mode, { silent: true });
+    renderChat();
+    closeDrawer();
   } catch (error) {
-    toast(error.message);
-  }
-}
-
-async function removeChat(id) {
-  try {
-    await api(`/chats/${id}`, { method: 'DELETE' });
-    state.chats = state.chats.filter((chat) => chat.id !== id);
-    renderChatList();
-    if (state.chatId === id) newChat();
-    toast('گفتگو حذف شد.');
-  } catch (error) {
-    toast(error.message);
+    addMsg('bot', escapeHtml(error.message), 'err');
   }
 }
 
 function newChat() {
-  state.chatId = null;
-  state.history = [];
-  renderChat([]);
-  $('#chatsDlg').close();
+  state.currentId = null;
+  state.messages = [];
+  renderChat();
   closeDrawer();
-  $('#input').focus();
 }
 
-/* -------------------------------- منوی کشویی ------------------------------ */
-
-function openDrawer() {
-  $('#drawer').classList.add('open');
-  $('#drawer').setAttribute('aria-hidden', 'false');
-  $('#scrim').hidden = false;
-  $('#menuBtn').setAttribute('aria-expanded', 'true');
-  if (state.chatsStale) refreshChats();
-}
-
-function closeDrawer() {
-  $('#drawer').classList.remove('open');
-  $('#drawer').setAttribute('aria-hidden', 'true');
-  $('#scrim').hidden = true;
-  $('#menuBtn').setAttribute('aria-expanded', 'false');
-}
-
-/* --------------------------------- تنظیمات -------------------------------- */
-
-function fillSettings() {
-  $('#memBox').value = state.memories.join('\n');
-  $('#contactsBox').value = state.contacts.map((c) => `${c.name}, ${c.phone}`).join('\n');
-}
-
-function parseContacts(text) {
-  return text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    const parts = line.split(/[,،]/).map((p) => p.trim());
-    return { name: parts[0] || '', phone: (parts[1] || '').replace(/[\s-]/g, '') };
-  }).filter((c) => c.name && c.phone);
-}
-
-async function saveSettings() {
-  const btn = $('#saveSet');
-  btn.disabled = true;
+async function removeChat(id) {
   try {
-    const memories = $('#memBox').value.split('\n').map((s) => s.trim()).filter(Boolean);
-    const contacts = parseContacts($('#contactsBox').value);
-    const [memRes, conRes] = await Promise.all([
-      api('/memories', { method: 'PUT', body: { memories } }),
-      api('/contacts', { method: 'PUT', body: { contacts } }),
-    ]);
-    state.memories = memRes.memories || [];
-    state.contacts = conRes.contacts || [];
-    prefs.model = $('#model').value;
-    prefs.voiceName = $('#voiceSel').value;
-    prefs.autoSpeak = $('#autoSpeak').checked;
-    prefs.reduceMotion = $('#reduceMotion').checked;
-    store.set('model', prefs.model);
-    store.set('voice', prefs.voiceName);
-    store.set('autoSpeak', prefs.autoSpeak);
-    store.set('reduceMotion', prefs.reduceMotion);
-    applyPrefs();
-    $('#settings').close();
-    toast('تنظیمات ذخیره شد.');
+    await api('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (state.currentId === id) newChat();
+    await loadChats();
   } catch (error) {
-    toast(error.message);
-  } finally {
-    btn.disabled = false;
+    addMsg('bot', escapeHtml(error.message), 'err');
   }
 }
 
-function applyPrefs() {
-  $('#model').value = prefs.model;
-  $('#autoSpeak').checked = prefs.autoSpeak;
-  $('#reduceMotion').checked = prefs.reduceMotion;
-  document.body.classList.toggle('reduce-motion', Boolean(prefs.reduceMotion));
-  if (prefs.voiceName) $('#voiceSel').value = prefs.voiceName;
-  $('#speakBtn').classList.toggle('on', prefs.autoSpeak);
-  $('#speakBtn').setAttribute('aria-pressed', String(prefs.autoSpeak));
+/* ---------------------------------- پرسش ---------------------------------- */
+
+async function ask(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return;
+  if (!state.user) {
+    openLogin();
+    return;
+  }
+  if (state.busy) return;
+
+  addMsg('user', md(text));
+  state.messages.push({ role: 'user', content: text });
+  const placeholder = addMsg('bot', DOTS);
+  setBusy(true);
+
+  try {
+    const payload = { text, mode: state.mode };
+    if (state.currentId) payload.chatId = state.currentId;
+    const data = await api('/api/chat', { method: 'POST', body: payload });
+
+    state.currentId = data.chatId || state.currentId;
+    const reply = data.reply || 'آماده‌ام.';
+    state.messages.push({ role: 'assistant', content: reply });
+    placeholder.innerHTML = md(reply) + (Array.isArray(data.actions) ? data.actions.map(actionHtml).join('') : '');
+    state.usage = { usedToday: data.usedToday, dailyLimit: data.dailyLimit };
+    renderUsage();
+    loadChats();
+    if (lsGet('roxi_speak', '0') === '1') speak(reply);
+  } catch (error) {
+    state.messages.pop();
+    placeholder.className = 'msg bot err';
+    placeholder.textContent = error.message;
+  } finally {
+    setBusy(false);
+    scrollBottom();
+    if (state.wakeOn && !(window.speechSynthesis && window.speechSynthesis.speaking)) startRec(false);
+  }
 }
 
 /* ---------------------------------- صدا ----------------------------------- */
 
-const speech = {
-  supported: typeof window.speechSynthesis !== 'undefined',
-  voices: [],
-  load() {
-    if (!this.supported) return;
-    this.voices = window.speechSynthesis.getVoices();
-    const select = $('#voiceSel');
-    const fa = this.voices.filter((v) => /fa|persian/i.test(v.lang));
-    const list = fa.length ? fa : this.voices;
-    select.innerHTML = list.map((v) => `<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('');
-    if (prefs.voiceName && list.some((v) => v.name === prefs.voiceName)) select.value = prefs.voiceName;
-  },
-};
-
 function speak(text) {
-  if (!speech.supported) {
-    toast('مرورگر شما از خواندن صوتی پشتیبانی نمی‌کند.');
-    return;
-  }
+  if (!window.speechSynthesis) return;
+  stopRec();
+  window.speechSynthesis.cancel();
   const clean = String(text)
     .replace(/```[\s\S]*?```/g, ' کد ')
-    .replace(/[*`#>_]/g, '')
-    .slice(0, 4000);
-  window.speechSynthesis.cancel();
+    .replace(/[*`#_]/g, '');
   const utterance = new SpeechSynthesisUtterance(clean);
-  utterance.lang = 'fa-IR';
-  const chosen = speech.voices.find((v) => v.name === $('#voiceSel').value)
-    || speech.voices.find((v) => /fa/i.test(v.lang));
-  if (chosen) utterance.voice = chosen;
-  utterance.rate = 1;
-  utterance.pitch = 1;
+  const wanted = lsGet('roxi_voice', '');
+  const voice = window.speechSynthesis.getVoices().find((item) => item.name === wanted);
+  if (voice) {
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+  } else {
+    utterance.lang = 'fa-IR';
+  }
+  utterance.pitch = parseFloat(lsGet('roxi_pitch', '0.7')) || 0.7;
+  utterance.onend = () => {
+    if (state.wakeOn) startRec(false);
+  };
   window.speechSynthesis.speak(utterance);
 }
 
-const recognition = {
-  api: window.SpeechRecognition || window.webkitSpeechRecognition,
-  instance: null,
-  wake: false,
-  busy: false,
-  create(continuous) {
-    if (!this.api) return null;
-    const rec = new this.api();
-    rec.lang = 'fa-IR';
-    rec.interimResults = false;
-    rec.continuous = continuous;
-    rec.maxAlternatives = 1;
-    return rec;
-  },
-  listenOnce() {
-    if (!this.api) { toast('مرورگر شما از ورودی صوتی پشتیبانی نمی‌کند.'); return; }
-    if (this.busy) return;
-    const rec = this.create(false);
-    if (!rec) return;
-    this.busy = true;
-    $('#micBtn').classList.add('on');
-    $('#status').textContent = 'می‌شنوم…';
-    rec.onresult = (event) => {
-      const text = event.results[0][0].transcript.trim();
-      if (text) ask(text, true);
-    };
-    rec.onerror = (event) => {
-      if (event.error === 'not-allowed') toast('دسترسی به میکروفون داده نشد.');
-      else if (event.error !== 'aborted') toast('صدایی شنیده نشد. دوباره تلاش کنید.');
-    };
-    rec.onend = () => {
-      this.busy = false;
-      $('#micBtn').classList.remove('on');
-      $('#status').textContent = 'آماده';
-    };
-    try { rec.start(); } catch { this.busy = false; }
-  },
-  startWake() {
-    if (!this.api) { toast('مرورگر شما از ورودی صوتی پشتیبانی نمی‌کند.'); return; }
-    this.stopWake();
-    this.wake = true;
-    const rec = this.create(true);
-    if (!rec) return;
-    this.instance = rec;
-    rec.onresult = (event) => {
-      const last = event.results[event.results.length - 1];
-      const text = last[0].transcript.trim();
-      if (!/روکسی|roxi/i.test(text)) return;
-      const command = text.replace(/^(هی|سلام)?\s*(روکسی|roxi)/i, '').trim();
-      if (command) ask(command, true);
-      else { toast('بله؟ بپرس.'); speak('بله؟'); }
-    };
-    rec.onerror = (event) => {
-      if (event.error === 'not-allowed') {
-        this.stopWake();
-        toast('دسترسی به میکروفون داده نشد.');
-      }
-    };
-    rec.onend = () => {
-      if (this.wake) { try { rec.start(); } catch { /* در حال شروع است */ } }
-    };
-    try { rec.start(); } catch { /* از قبل فعال است */ }
-    $('#wakeBtn').classList.add('on');
-    $('#wakeBtn').setAttribute('aria-pressed', 'true');
-    toast('کلمه‌ی بیدارباش فعال شد؛ بگو «روکسی».');
-  },
-  stopWake() {
-    this.wake = false;
-    if (this.instance) {
-      try { this.instance.onend = null; this.instance.stop(); } catch { /* بی‌اهمیت */ }
-      this.instance = null;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const WAKE = /روکسی|روكسي|رکسی|راکسی|روکسه|roxi|roxy|rocksy/i;
+let recognition = null;
+
+function stopRec() {
+  if (recognition) {
+    recognition.onend = null;
+    try {
+      recognition.stop();
+    } catch {
+      /* بی‌اهمیت */
     }
-    $('#wakeBtn').classList.remove('on');
-    $('#wakeBtn').setAttribute('aria-pressed', 'false');
-  },
+    recognition = null;
+  }
+  $('#mic').classList.remove('on');
+}
+
+function startRec(oneShot) {
+  if (!SR) {
+    addMsg('bot', 'این مرورگر تشخیص صدا ندارد. از Chrome استفاده کنید.', 'err');
+    state.wakeOn = false;
+    syncWake();
+    return;
+  }
+  stopRec();
+  recognition = new SR();
+  recognition.lang = 'fa-IR';
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  if (oneShot) $('#mic').classList.add('on');
+
+  recognition.onresult = (event) => {
+    const said = String(event.results[0][0].transcript || '').trim();
+    if (oneShot) {
+      ask(said);
+      return;
+    }
+    if (!WAKE.test(said)) return;
+    const command = said.replace(WAKE, '').replace(/^[\s،,.!؟?]+/, '').trim();
+    if (command.length > 2) ask(command);
+    else {
+      addMsg('bot', 'جانم؟');
+      startRec(true);
+    }
+  };
+
+  recognition.onerror = (event) => {
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      state.wakeOn = false;
+      syncWake();
+      stopRec();
+      addMsg('bot', 'اجازه‌ی میکروفون داده نشده. در مرورگر میکروفون را مجاز کنید.', 'err');
+    }
+  };
+
+  recognition.onend = () => {
+    $('#mic').classList.remove('on');
+    if (state.wakeOn && !oneShot && !state.busy) setTimeout(() => startRec(false), 250);
+  };
+
+  try {
+    recognition.start();
+  } catch {
+    /* شروع دوباره */
+  }
+}
+
+function syncWake() {
+  const button = $('#wake');
+  button.classList.toggle('on', state.wakeOn);
+  button.textContent = state.wakeOn ? 'روکسی: روشن' : 'روکسی: خاموش';
+  $('#status').textContent = state.busy ? 'در حال فکر کردن...' : state.wakeOn ? 'می‌گوید «روکسی ...»' : 'آماده';
+}
+
+/* ------------------------------ ورود / حساب ------------------------------- */
+
+const toLatin = (value) =>
+  String(value).replace(/[۰-۹٠-٩]/g, (digit) => {
+    let index = '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit);
+    if (index < 0) index = '٠١٢٣٤٥٦٧٨٩'.indexOf(digit);
+    return String(index);
+  });
+
+function normPhone(value) {
+  let digits = toLatin(value).replace(/\D/g, '');
+  if (digits.startsWith('98')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return /^9\d{9}$/.test(digits) ? '0' + digits : '';
+}
+
+const loginError = (message) => {
+  $('#lerr').textContent = message || '';
 };
 
-/* --------------------------------- خروج ----------------------------------- */
-
-async function logout() {
-  try { await api('/auth/logout', { method: 'POST', body: {} }); } catch { /* بی‌اهمیت */ }
-  recognition.stopWake();
-  closeDrawer();
-  $('#settings').close();
-  showAuth('از حساب خارج شدید.');
+function openLogin() {
+  $('#login').hidden = false;
+  $('#lform1').hidden = false;
+  $('#lform2').hidden = true;
+  $('#ldev').hidden = true;
+  loginError('');
 }
 
-async function deleteAccount() {
-  const ok = window.confirm('حساب شما و همه‌ی گفتگوها، حافظه و مخاطبین برای همیشه حذف می‌شود. مطمئن هستید؟');
-  if (!ok) return;
+function startResendTimer(seconds) {
+  const button = $('#lresend');
+  let remaining = Math.max(1, Math.round(Number(seconds) || 120));
+  clearInterval(state.resendTimer);
+  button.disabled = true;
+  button.textContent = 'ارسال مجدد (' + remaining + ')';
+  state.resendTimer = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(state.resendTimer);
+      button.disabled = false;
+      button.textContent = 'ارسال مجدد';
+    } else {
+      button.textContent = 'ارسال مجدد (' + remaining + ')';
+    }
+  }, 1000);
+}
+
+async function requestCode() {
+  if (!state.pendingLogin) return;
+  const { name, phone } = state.pendingLogin;
+  $('#lsend').disabled = true;
+  loginError('');
   try {
-    await api('/account', { method: 'DELETE', body: {} });
-    recognition.stopWake();
-    closeDrawer();
-    $('#settings').close();
-    showAuth('حساب شما و همه‌ی داده‌ها حذف شد.');
+    const data = await api('/api/auth/request-code', { method: 'POST', body: { name, phone } });
+    $('#lform1').hidden = true;
+    $('#lform2').hidden = false;
+    $('#lmsg').textContent = 'کد ۶ رقمی به ' + phone + ' فرستاده شد.';
+    const dev = $('#ldev');
+    if (data.dev && data.devCode) {
+      dev.hidden = false;
+      dev.textContent = 'کد تست: ' + data.devCode;
+    } else {
+      dev.hidden = true;
+      dev.textContent = '';
+    }
+    startResendTimer(data.resendIn || 120);
+    $('#lcode').value = '';
+    $('#lcode').focus();
   } catch (error) {
-    toast(error.message);
+    loginError(error.message);
+    if (error.data && error.data.retryAfter) startResendTimer(error.data.retryAfter);
+  } finally {
+    $('#lsend').disabled = false;
   }
 }
 
-/* --------------------------------- رویدادها -------------------------------- */
+/* -------------------------------- تنظیمات -------------------------------- */
 
-function autoGrow() {
-  const input = $('#input');
-  input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+function contactsToText() {
+  return state.contacts.map((contact) => contact.name + '=' + contact.phone).join('\n');
 }
 
-function bindEvents() {
-  $('#phoneForm').addEventListener('submit', (event) => {
-    event.preventDefault();
-    requestCode();
-  });
-  $('#otpForm').addEventListener('submit', (event) => {
-    event.preventDefault();
-    verifyCode();
-  });
-  $('#resend').addEventListener('click', () => requestCode({ resend: true }));
-  $('#changePhone').addEventListener('click', () => {
-    clearInterval(state.timer);
-    $('#otpForm').hidden = true;
-    $('#phoneForm').hidden = false;
-    $('#authError').textContent = '';
-    $('#authNotice').hidden = true;
-    $('#authPhone').focus();
-  });
-  $('#otpCode').addEventListener('input', (event) => {
-    event.target.value = normalizePhoneInput(event.target.value).replace(/\D/g, '').slice(0, 6);
-  });
+function textToContacts(text) {
+  const list = [];
+  String(text || '')
+    .split('\n')
+    .forEach((line) => {
+      const index = line.indexOf('=');
+      if (index <= 0) return;
+      const name = line.slice(0, index).trim();
+      const phone = line.slice(index + 1).trim();
+      if (name && phone) list.push({ name, phone });
+    });
+  return list;
+}
 
-  $('#menuBtn').addEventListener('click', openDrawer);
-  $('#scrim').addEventListener('click', closeDrawer);
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeDrawer();
-  });
-
-  $('#drawer').addEventListener('click', async (event) => {
-    const modeBtn = event.target.closest('[data-dmode]');
-    if (modeBtn) { setMode(modeBtn.dataset.dmode); return; }
-    const btn = event.target.closest('[data-act]');
-    if (!btn) return;
-    const act = btn.dataset.act;
-    if (act === 'new') newChat();
-    if (act === 'chats') { closeDrawer(); $('#chatsDlg').showModal(); refreshChats(); }
-    if (act === 'settings') { closeDrawer(); $('#settings').showModal(); }
-    if (act === 'sms') { closeDrawer(); $('#smsDlg').showModal(); }
-    if (act === 'logout') logout();
-    if (act === 'delete') deleteAccount();
-    if (act === 'install') {
-      closeDrawer();
-      if (state.installEvent) {
-        state.installEvent.prompt();
-        state.installEvent = null;
-      } else {
-        toast('برای نصب، از منوی مرورگر «افزودن به صفحه‌ی اصلی» را انتخاب کنید.');
-      }
-    }
-  });
-
-  $$('.mode[data-mode]').forEach((btn) => btn.addEventListener('click', () => setMode(btn.dataset.mode)));
-
-  $('#form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    ask($('#input').value);
-  });
-  $('#input').addEventListener('input', autoGrow);
-  $('#input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      ask($('#input').value);
-    }
-  });
-
-  $('#chat').addEventListener('click', (event) => {
-    const chip = event.target.closest('.chip');
-    if (chip) ask(chip.dataset.s);
-  });
-
-  $('#micBtn').addEventListener('click', () => recognition.listenOnce());
-  $('#wakeBtn').addEventListener('click', () => {
-    if (recognition.wake) { recognition.stopWake(); toast('کلمه‌ی بیدارباش خاموش شد.'); }
-    else recognition.startWake();
-  });
-  $('#speakBtn').addEventListener('click', () => {
-    prefs.autoSpeak = !prefs.autoSpeak;
-    store.set('autoSpeak', prefs.autoSpeak);
-    applyPrefs();
-    toast(prefs.autoSpeak ? 'خواندن خودکار پاسخ‌ها روشن شد.' : 'خواندن خودکار خاموش شد.');
-  });
-
-  $('#saveSet').addEventListener('click', saveSettings);
-  $('#logoutBtn').addEventListener('click', logout);
-  $('#deleteBtn').addEventListener('click', deleteAccount);
-  $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
-
-  $('#test').addEventListener('click', async () => {
-    const out = $('#testout');
-    out.textContent = 'در حال تست…';
-    try {
-      const data = await api('/ai/test', { method: 'POST', body: {} });
-      out.textContent = `اتصال برقرار است (${data.provider} · ${data.model})`;
-    } catch (error) {
-      out.textContent = error.message;
-    }
-  });
-
-  $('#sendSms').addEventListener('click', () => {
-    const phone = normalizePhoneInput($('#smsTo').value);
-    if (!phone) { toast('شماره‌ی گیرنده را وارد کنید.'); return; }
-    window.location.href = `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent($('#smsText').value)}`;
-  });
-  $('#callBtn').addEventListener('click', () => {
-    const phone = normalizePhoneInput($('#smsTo').value);
-    if (!phone) { toast('شماره‌ی گیرنده را وارد کنید.'); return; }
-    window.location.href = `tel:${encodeURIComponent(phone)}`;
-  });
-
-  window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault();
-    state.installEvent = event;
-  });
-
-  if (speech.supported) {
-    speech.load();
-    window.speechSynthesis.addEventListener('voiceschanged', () => speech.load());
+async function loadSettingsData() {
+  if (!state.user) return;
+  try {
+    const [memories, contacts] = await Promise.all([api('/api/memories'), api('/api/contacts')]);
+    state.memories = Array.isArray(memories.memories) ? memories.memories : [];
+    state.contacts = Array.isArray(contacts.contacts) ? contacts.contacts : [];
+  } catch {
+    state.memories = state.memories || [];
+    state.contacts = state.contacts || [];
   }
 }
+
+function loadVoices() {
+  if (!window.speechSynthesis) return;
+  const current = lsGet('roxi_voice', '');
+  const voices = window.speechSynthesis
+    .getVoices()
+    .slice()
+    .sort((a, b) => Number(b.lang.startsWith('fa')) - Number(a.lang.startsWith('fa')));
+  $('#voice').innerHTML =
+    '<option value="">پیش‌فرض</option>' +
+    voices
+      .map((voice) => '<option value="' + escapeHtml(voice.name) + '"' + (voice.name === current ? ' selected' : '') + '>' + escapeHtml(voice.name + ' (' + voice.lang + ')') + '</option>')
+      .join('');
+}
+
+function openSettings() {
+  $('#contacts').value = contactsToText();
+  $('#memory').value = state.memories.join('\n');
+  $('#pitch').value = lsGet('roxi_pitch', '0.7');
+  $('#speakall').checked = lsGet('roxi_speak', '0') === '1';
+  $('#testout').textContent = state.aiConfigured ? '' : 'کلید هوش مصنوعی روی سرور تنظیم نشده است.';
+  loadVoices();
+  dlg.showModal();
+}
+
+async function saveSettings() {
+  lsSet('roxi_voice', $('#voice').value);
+  lsSet('roxi_pitch', $('#pitch').value);
+  lsSet('roxi_speak', $('#speakall').checked ? '1' : '0');
+  if (!state.user) return;
+  const memories = $('#memory')
+    .value.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const contacts = textToContacts($('#contacts').value);
+  try {
+    const [memoriesResult, contactsResult] = await Promise.all([
+      api('/api/memories', { method: 'PUT', body: { memories } }),
+      api('/api/contacts', { method: 'PUT', body: { contacts } }),
+    ]);
+    state.memories = Array.isArray(memoriesResult.memories) ? memoriesResult.memories : memories;
+    state.contacts = Array.isArray(contactsResult.contacts) ? contactsResult.contacts : contacts;
+    $('#status').textContent = 'ذخیره شد ✓';
+    setTimeout(() => syncWake(), 1800);
+  } catch (error) {
+    $('#testout').textContent = '✗ ' + error.message;
+    return;
+  }
+}
+
+/* ---------------------------------- منو ----------------------------------- */
+
+function openDrawer() {
+  renderChatList();
+  $('#drawer').classList.add('open');
+  $('#scrim').classList.add('open');
+}
+
+function closeDrawer() {
+  $('#drawer').classList.remove('open');
+  $('#scrim').classList.remove('open');
+}
+
+/* --------------------------------- شروع ----------------------------------- */
 
 async function boot() {
-  bindEvents();
-  setMode(state.mode, false);
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* بی‌اهمیت */ });
-  }
+  setMode(lsGet('roxi_mode', 'chat'), { silent: true });
   try {
-    const data = await api('/auth/me');
+    const data = await api('/api/auth/me');
     state.user = data.user;
-    if (data.dailyLimit) state.usage = { used: data.usedToday || 0, limit: data.dailyLimit };
-    await enterApp();
-  } catch {
-    showAuth();
+    state.usage = { usedToday: data.usedToday, dailyLimit: data.dailyLimit };
+    state.aiConfigured = Boolean(data.aiConfigured);
+    $('#login').hidden = true;
+    $('#duser').textContent = (state.user.name || 'کاربر') + ' | ' + state.user.phone;
+    renderUsage();
+    await Promise.all([loadChats(), loadSettingsData()]);
+    renderChat();
+  } catch (error) {
+    state.user = null;
+    openLogin();
+    if (error.status && error.status !== 401) loginError(error.message);
+    renderChatList();
+    renderChat();
   }
 }
 
-document.addEventListener('DOMContentLoaded', boot);
+$('#form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = inputEl.value.trim();
+  if (!text || state.busy) return;
+  inputEl.value = '';
+  inputEl.style.height = 'auto';
+  ask(text);
+});
+
+inputEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $('#form').requestSubmit();
+  }
+});
+
+inputEl.addEventListener('input', () => {
+  inputEl.style.height = 'auto';
+  inputEl.style.height = inputEl.scrollHeight + 'px';
+});
+
+chatEl.addEventListener('click', (event) => {
+  const chip = event.target.closest('.chip');
+  if (chip) ask(chip.textContent);
+  const copy = event.target.closest('.cp');
+  if (copy) {
+    const code = copy.nextElementSibling;
+    try {
+      navigator.clipboard.writeText(code ? code.textContent : '');
+    } catch {
+      /* بی‌اهمیت */
+    }
+    copy.textContent = 'کپی شد';
+    setTimeout(() => {
+      copy.textContent = 'کپی';
+    }, 1500);
+  }
+});
+
+$('#mic').addEventListener('click', () => {
+  if (recognition && $('#mic').classList.contains('on')) stopRec();
+  else startRec(true);
+});
+
+$('#wake').addEventListener('click', () => {
+  state.wakeOn = !state.wakeOn;
+  syncWake();
+  if (state.wakeOn) startRec(false);
+  else stopRec();
+});
+
+$('#gear').addEventListener('click', openSettings);
+$('#cancel').addEventListener('click', () => dlg.close());
+$('#save').addEventListener('click', async () => {
+  await saveSettings();
+  dlg.close();
+});
+
+$('#test').addEventListener('click', async () => {
+  const out = $('#testout');
+  out.textContent = 'در حال تست...';
+  try {
+    const result = await api('/api/ai/test', { method: 'POST', body: {} });
+    out.textContent = result && result.ok === false ? '✗ ' + (result.error || 'اتصال برقرار نشد') : '✓ اتصال هوش مصنوعی برقرار است';
+  } catch (error) {
+    out.textContent = '✗ ' + error.message;
+  }
+});
+
+$('#menu').addEventListener('click', openDrawer);
+$('#dclose').addEventListener('click', closeDrawer);
+$('#scrim').addEventListener('click', closeDrawer);
+$('#clear').addEventListener('click', newChat);
+$('#dsettings').addEventListener('click', () => {
+  closeDrawer();
+  openSettings();
+});
+$('#modebadge').addEventListener('click', () => setMode('chat'));
+document.querySelectorAll('[data-mode]').forEach((button) => {
+  button.addEventListener('click', () => {
+    setMode(button.dataset.mode);
+    inputEl.focus();
+  });
+});
+
+$('#dlogout').addEventListener('click', async () => {
+  try {
+    await api('/api/auth/logout', { method: 'POST', body: {} });
+  } catch {
+    /* نشست از قبل بسته شده */
+  }
+  location.reload();
+});
+
+$('#ddelete').addEventListener('click', async () => {
+  const confirmed = window.confirm('همه‌ی گفتگوها، حافظه و مخاطبین این حساب برای همیشه پاک می‌شود. ادامه می‌دهید؟');
+  if (!confirmed) return;
+  try {
+    await api('/api/account', { method: 'DELETE' });
+  } catch (error) {
+    addMsg('bot', escapeHtml(error.message), 'err');
+    return;
+  }
+  location.reload();
+});
+
+$('#lform1').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  loginError('');
+  const name = $('#lname').value.trim();
+  const phone = normPhone($('#lphone').value);
+  if (!name) {
+    loginError('نام را وارد کنید.');
+    return;
+  }
+  if (!phone) {
+    loginError('شماره موبایل معتبر نیست. نمونه: 09123456789');
+    return;
+  }
+  state.pendingLogin = { name, phone };
+  await requestCode();
+});
+
+$('#lform2').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  loginError('');
+  const code = toLatin($('#lcode').value).replace(/\D/g, '');
+  if (code.length !== 6) {
+    loginError('کد باید ۶ رقم باشد.');
+    return;
+  }
+  const button = $('#lform2 button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api('/api/auth/verify', {
+      method: 'POST',
+      body: { phone: state.pendingLogin ? state.pendingLogin.phone : '', code, name: state.pendingLogin ? state.pendingLogin.name : '' },
+    });
+    location.reload();
+  } catch (error) {
+    loginError(error.message);
+    button.disabled = false;
+  }
+});
+
+$('#lresend').addEventListener('click', requestCode);
+$('#lchange').addEventListener('click', () => {
+  clearInterval(state.resendTimer);
+  $('#lform2').hidden = true;
+  $('#lform1').hidden = false;
+  loginError('');
+});
+
+if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadVoices;
+
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  $('#dinstall').hidden = false;
+});
+$('#dinstall').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try {
+    await installPrompt.userChoice;
+  } catch {
+    /* کاربر لغو کرد */
+  }
+  installPrompt = null;
+  $('#dinstall').hidden = true;
+});
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+boot();
