@@ -67,7 +67,7 @@ const config = {
     groqKey: process.env.GROQ_API_KEY || '',
     openrouterKey: process.env.OPENROUTER_API_KEY || '',
     model: process.env.AI_MODEL || 'openai/gpt-oss-120b',
-    dailyLimit: num(process.env.DAILY_MESSAGE_LIMIT, 60),
+    dailyLimit: num(process.env.AI_DAILY_LIMIT || process.env.DAILY_MESSAGE_LIMIT, 60),
     timeoutMs: num(process.env.AI_TIMEOUT_MS, 45000),
   },
 
@@ -88,8 +88,8 @@ const config = {
 
 /** آیا کد OTP می‌تواند در پاسخ HTTP برگردد؟ فقط در حالت توسعه/دموی بدون سرویس پیامک. */
 config.exposeDevOtp =
-  process.env.ALLOW_DEV_OTP === 'true' ||
-  (process.env.ALLOW_DEV_OTP !== 'false' && !process.env.NODE_ENV?.startsWith('prod'));
+  process.env.EXPOSE_DEV_OTP === 'true' ||
+  (process.env.EXPOSE_DEV_OTP !== 'false' && !config.isProduction);
 
 if (!config.sessionSecretFromEnv) {
   console.warn('[roxi] SESSION_SECRET تنظیم نشده؛ یک کلید موقت ساخته شد و با ری‌استارت نشست‌ها باطل می‌شوند.');
