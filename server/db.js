@@ -181,11 +181,12 @@ function lastOtpSendAt(phone) {
   return row ? row.created_at : 0;
 }
 
-function insertOtp({ phone, codeHash, expiresAt }) {
+function insertOtp({ phone, name, codeHash, expiresAt }) {
   const id = newId();
-  run('INSERT INTO otp_codes (id, phone, code_hash, attempts, consumed, expires_at, created_at) VALUES (?, ?, ?, 0, 0, ?, ?)', [
+  run('INSERT INTO otp_codes (id, phone, name, code_hash, attempts, consumed, expires_at, created_at) VALUES (?, ?, ?, ?, 0, 0, ?, ?)', [
     id,
     phone,
+    name || '',
     codeHash,
     expiresAt,
     now(),
