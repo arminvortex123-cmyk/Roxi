@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS otp_codes (
   id         TEXT PRIMARY KEY,
   phone      TEXT NOT NULL,
+  name       TEXT NOT NULL DEFAULT '',
   code_hash  TEXT NOT NULL,
   attempts   INTEGER NOT NULL DEFAULT 0,
   consumed   INTEGER NOT NULL DEFAULT 0,
