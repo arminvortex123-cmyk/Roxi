@@ -183,12 +183,13 @@ async function runAgent({ history, mode, memories, contacts, model, onRemember }
             result = `contact not found. known: ${contacts.map((contact) => contact.name).join(', ')}`;
           } else if (name === 'send_sms') {
             actions.push({
-              label: `باز کردن پیام برای ${args.to}`,
-              href: `sms:${number}?body=${encodeURIComponent(String(args.text || ''))}`,
+              type: 'sms',
+              phone: number,
+              body: String(args.text || ''),
             });
             result = 'draft ready; user must tap the button and press send';
           } else {
-            actions.push({ label: `تماس با ${args.to}`, href: `tel:${number}` });
+            actions.push({ type: 'call', phone: number });
             result = 'dialer button ready; user must tap it';
           }
         } else {
