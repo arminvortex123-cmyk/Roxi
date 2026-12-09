@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ROXI</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0d1026">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Vazirmatn:wght@300;500;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<!-- صفحه‌ی ورود / ثبت‌نام -->
+<section id="auth" class="auth" hidden>
+  <div class="orb"></div>
+  <h2 id="authTitle">خوش آمدی</h2>
+  <p class="sub" id="authSub">برای شروع، شماره‌ی موبایلت را وارد کن. یک کد ۶ رقمی برایت پیامک می‌شود.</p>
+
+  <form class="card" id="phoneForm" novalidate>
+    <label for="authName">نام شما (اختیاری)</label>
+    <input id="authName" name="name" autocomplete="name" maxlength="60" placeholder="مثلاً آرمین">
+    <label for="authPhone">شماره موبایل</label>
+    <input id="authPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr"
+           placeholder="09xxxxxxxxx" maxlength="16" required>
+    <button class="primary" id="sendCode" type="submit">ارسال کد تأیید</button>
+  </form>
+
+  <form class="card" id="otpForm" hidden novalidate>
+    <p class="sub" style="margin:0 0 4px">کد ۶ رقمی به شماره‌ی <b id="phoneEcho" dir="ltr"></b> فرستاده شد.</p>
+    <label for="otpCode">کد تأیید</label>
+    <input id="otpCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+           pattern="[0-9]*" maxlength="6" placeholder="------" required>
+    <div class="timer">
+      <span id="otpTimer">۲:۰۰</span>
+      <button id="resend" type="button" disabled>ارسال مجدد</button>
+    </div>
+    <button class="primary" id="verifyCode" type="submit">تأیید و ورود</button>
+    <button class="linkish" id="changePhone" type="button">تغییر شماره</button>
+  </form>
+
+  <p class="auth-error" id="authError" role="alert"></p>
+  <p class="auth-notice" id="authNotice" hidden></p>
+  <p class="auth-foot">با ورود، گفتگوها، حافظه و مخاطبین شما روی سرور و بین دستگاه‌هایتان همگام می‌شود.</p>
+</section>
+
+<!-- اپ اصلی -->
+<div id="app" hidden style="display:contents">
+  <header>
+    <button class="hamburger" id="menuBtn" aria-label="منو" aria-expanded="false"><span></span><span></span><span></span></button>
+    <div class="orb mini"></div>
+    <h1>ROXI</h1>
+    <span class="status" id="status">آماده</span>
+    <span class="spacer"></span>
+    <button class="icon" id="speakBtn" title="خواندن پاسخ‌ها با صدا" aria-pressed="false">🔊</button>
+    <button class="icon" id="wakeBtn" title="کلمه‌ی بیدارباش «روکسی»" aria-pressed="false">🎙️</button>
+  </header>
+
+  <div class="modes" role="tablist" aria-label="حالت پاسخ">
+    <button class="mode on" data-mode="chat" role="tab" aria-selected="true">گفتگو</button>
+    <button class="mode" data-mode="code" role="tab" aria-selected="false">کد</button>
+    <button class="mode" data-mode="convert" role="tab" aria-selected="false">تبدیل</button>
+  </div>
+
+  <main id="chat" aria-live="polite">
+    <div class="empty" id="welcome">
+      <div class="orb"></div>
+      <h2>سلام، من روکسی‌ام</h2>
+      <p>هر چیزی بپرسی، جواب می‌دهم. می‌توانی حالت «کد» یا «تبدیل» را هم انتخاب کنی.</p>
+      <div class="chips">
+        <button class="chip" data-s="یک جمله‌ی انگیزشی برای شروع روز بنویس">جمله‌ی انگیزشی</button>
+        <button class="chip" data-s="یک تابع پایتون برای معکوس کردن رشته بنویس">نمونه کد</button>
+        <button class="chip" data-s="۵ ایده برای یک اپلیکیشن موبایل بده">ایده‌ی اپ</button>
+      </div>
+    </div>
+  </main>
+
+  <form id="form" autocomplete="off">
+    <button class="mic" id="micBtn" type="button" title="ورودی صوتی">🎤</button>
+    <textarea id="input" rows="1" placeholder="پیامت را بنویس یا بگو…" aria-label="متن پیام"></textarea>
+    <button class="send" id="send" type="submit" aria-label="ارسال">➤</button>
+  </form>
+</div>
+
+<!-- منوی کشویی -->
+<button class="scrim" id="scrim" hidden aria-label="بستن منو"></button>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-label="منوی اصلی">
+  <div class="drawer-head">
+    <div class="orb mini"></div>
+    <div>
+      <b id="userName">…</b>
+      <small id="userPhone"></small>
+    </div>
+  </div>
+  <button data-act="new">گفتگوی جدید</button>
+  <button data-act="chats">گفتگوهای من</button>
+  <div class="drawer-title">حالت پاسخ</div>
+  <div class="modes" style="padding:0">
+    <button class="mode" data-dmode="chat">گفتگو</button>
+    <button class="mode" data-dmode="code">کد</button>
+    <button class="mode" data-dmode="convert">تبدیل</button>
+  </div>
+  <div class="drawer-title">ابزارها</div>
+  <button data-act="settings">تنظیمات و حافظه</button>
+  <button data-act="sms">پیامک / تماس</button>
+  <button data-act="install">نصب اپ روی گوشی</button>
+  <div class="drawer-title">حساب</div>
+  <button data-act="logout">خروج از حساب</button>
+  <button class="danger" data-act="delete">حذف حساب و همه‌ی داده‌ها</button>
+  <div class="usage" id="usage">—</div>
+</aside>
+
+<!-- گفتگوهای من -->
+<dialog id="chatsDlg" aria-labelledby="chatsTitle">
+  <h3 id="chatsTitle">گفتگوهای من</h3>
+  <div id="chatlist"></div>
+  <div class="row"><button type="button" data-close>بستن</button></div>
+</dialog>
+
+<!-- تنظیمات -->
+<dialog id="settings" aria-labelledby="setTitle">
+  <h3 id="setTitle">تنظیمات</h3>
+
+  <label for="model">مدل هوش مصنوعی</label>
+  <select id="model">
+    <option value="openai/gpt-oss-120b">GPT-OSS 120B (پیش‌فرض، سریع)</option>
+    <option value="openai/gpt-oss-20b">GPT-OSS 20B (سبک‌تر)</option>
+    <option value="llama-3.3-70b-versatile">Llama 3.3 70B</option>
+  </select>
+
+  <label for="voiceSel">صدای خواندن پاسخ</label>
+  <select id="voiceSel"></select>
+
+  <div class="chk"><input type="checkbox" id="autoSpeak"><label for="autoSpeak" style="margin:0">همه‌ی پاسخ‌ها را بخوان</label></div>
+  <div class="chk"><input type="checkbox" id="reduceMotion"><label for="reduceMotion" style="margin:0">کاهش حرکت و انیمیشن</label></div>
+
+  <label for="contactsBox">مخاطبین (هر خط: نام، شماره)</label>
+  <textarea id="contactsBox" rows="3" placeholder="مریم, 09121234567"></textarea>
+
+  <label for="memBox">حافظه‌ی یادگیری (هر خط یک نکته)</label>
+  <textarea id="memBox" rows="4" placeholder="اسم من آرمین است"></textarea>
+
+  <button id="test" type="button">تست اتصال هوش مصنوعی</button>
+  <small id="testout"></small>
+
+  <div class="row">
+    <button type="button" class="ok" id="saveSet">ذخیره</button>
+    <button type="button" data-close>بستن</button>
+  </div>
+  <div class="row">
+    <button type="button" id="logoutBtn">خروج</button>
+    <button type="button" class="danger" id="deleteBtn" style="color:#ff9b9b">حذف حساب</button>
+  </div>
+</dialog>
+
+<!-- ابزار پیامک / تماس -->
+<dialog id="smsDlg" aria-labelledby="smsTitle">
+  <h3 id="smsTitle">پیامک و تماس</h3>
+  <label for="smsTo">شماره‌ی گیرنده</label>
+  <input id="smsTo" inputmode="tel" dir="ltr" placeholder="09121234567">
+  <label for="smsText">متن پیامک</label>
+  <textarea id="smsText" rows="3" placeholder="سلام!"></textarea>
+  <small>این ابزار پیامک‌رسان گوشی یا اپ پیام‌رسان نصب‌شده را باز می‌کند؛ خود سرور پیامک نمی‌فرستد.</small>
+  <div class="row">
+    <button type="button" id="sendSms">ارسال پیامک</button>
+    <button type="button" id="callBtn">تماس</button>
+  </div>
+  <div class="row"><button type="button" data-close>بستن</button></div>
+</dialog>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js" defer></script>
+</body>
+</html>
