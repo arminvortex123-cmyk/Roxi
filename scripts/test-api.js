@@ -97,7 +97,8 @@ async function main() {
       const page = await call('/');
       assert.strictEqual(page.status, 200);
       assert.match(page.text, /ROXI/);
-      assert.match(page.text, /id="auth"/);
+      assert.match(page.text, /id="login"/);
+      assert.match(page.text, /id="drawer"/);
       const manifest = await call('/manifest.json');
       assert.strictEqual(manifest.status, 200);
       assert.strictEqual(manifest.data.short_name, 'ROXI');
