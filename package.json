@@ -11,11 +11,10 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node scripts/test-api.js",
-    "check": "node scripts/test-api.js"
+    "test": "node scripts/test-api.js"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "node-sqlite3-wasm": "^0.8.61"
   }
 }
