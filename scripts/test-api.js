@@ -234,7 +234,7 @@ async function main() {
       assert.strictEqual(last.data.code, 'too_many_attempts');
       const correct = await call('/api/auth/verify', { method: 'POST', body: { phone, code: sent.data.devCode } });
       assert.strictEqual(correct.status, 400);
-      assert.strictEqual(correct.data.code, 'no_active_code');
+      assert.strictEqual(correct.data.code, 'no_code');
     });
 
     await check('حذف حساب همه‌ی داده‌ها را پاک می‌کند', async () => {
