@@ -1,5 +1,5 @@
 /* ROXI service worker — پوسته‌ی اپ را کش می‌کند، API همیشه از شبکه می‌آید */
-const CACHE = 'roxi-v2';
+const CACHE = 'roxi-v3';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {
