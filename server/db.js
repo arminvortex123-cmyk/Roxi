@@ -167,7 +167,7 @@ function deleteUser(userId) {
 function countOtpSends({ phone, ip, since }) {
   if (phone) {
     const row = get('SELECT COUNT(*) AS c FROM otp_sends WHERE phone = ? AND created_at >= ?', [phone, since]);
-    if (row && row.c >= config.otpPerPhonePerHour) return row.c;
+    return row ? row.c : 0;
   }
   if (ip) {
     const row = get('SELECT COUNT(*) AS c FROM otp_sends WHERE ip = ? AND created_at >= ?', [ip, since]);
