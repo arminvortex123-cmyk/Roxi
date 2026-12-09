@@ -230,7 +230,14 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 app.get('/api/auth/me', auth.requireAuth, (req, res) => {
-  res.json({ user: publicUser(req.user) });
+  const day = new Date().toISOString().slice(0, 10);
+  res.json({
+    user: publicUser(req.user),
+    dailyLimit: config.ai.dailyLimit,
+    usedToday: db.usageToday(req.user.id, day),
+    aiConfigured: ai.isConfigured(),
+    sms: sms.providerInfo(),
+  });
 });
 
 app.delete('/api/account', auth.requireAuth, (req, res) => {
