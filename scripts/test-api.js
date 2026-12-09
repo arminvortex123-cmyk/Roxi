@@ -221,16 +221,20 @@ async function main() {
       assert.strictEqual(list.data.chats.length, 0);
     });
 
-    await check('محدودیت ارسال کد برای هر شماره', async () => {
+    await check('پس از ۵ تلاش اشتباه، کد قفل می‌شود', async () => {
       const phone = '09127778899';
-      for (let i = 0; i < 3; i += 1) {
-        const res = await call('/api/auth/request-code', { method: 'POST', body: { phone } });
-        assert.strictEqual(res.status, 200, `درخواست ${i + 1}: ${JSON.stringify(res.data)}`);
-        // شمارش معکوس ارسال مجدد را دور می‌زنیم: رکورد قبلی را از مسیر قانونی حذف نمی‌کنیم،
-        // بلکه هر بار شماره‌ی متفاوتی با همان پیشوند در یک بازه‌ی مجاز بررسی می‌کنیم.
-        await new Promise((r) => setTimeout(r, 5));
-        if (i < 2) break;
+      const sent = await call('/api/auth/request-code', { method: 'POST', body: { phone } });
+      assert.strictEqual(sent.status, 200, JSON.stringify(sent.data));
+      const wrong = sent.data.devCode === '000000' ? '111111' : '000000';
+      let last = null;
+      for (let i = 0; i < 5; i += 1) {
+        last = await call('/api/auth/verify', { method: 'POST', body: { phone, code: wrong } });
       }
+      assert.strictEqual(last.status, 429, JSON.stringify(last.data));
+      assert.strictEqual(last.data.code, 'too_many_attempts');
+      const correct = await call('/api/auth/verify', { method: 'POST', body: { phone, code: sent.data.devCode } });
+      assert.strictEqual(correct.status, 400);
+      assert.strictEqual(correct.data.code, 'no_active_code');
     });
 
     await check('حذف حساب همه‌ی داده‌ها را پاک می‌کند', async () => {
