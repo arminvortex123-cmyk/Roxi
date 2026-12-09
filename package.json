@@ -1,0 +1,21 @@
+{
+  "name": "roxi",
+  "version": "2.0.0",
+  "private": true,
+  "description": "ROXI — دستیار شخصی فارسی با حساب کاربری، OTP پیامکی و بک‌اند Express/SQLite",
+  "type": "commonjs",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node scripts/test-api.js",
+    "check": "node scripts/test-api.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "express": "^4.21.2"
+  }
+}
