@@ -6,6 +6,7 @@
 <title>ROXI</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0b0506">
+<meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -14,6 +15,7 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+<noscript><p style="padding:18px;text-align:center;color:#f7ecec;background:#1a0b0d">برای استفاده از ROXI باید جاوااسکریپت مرورگر فعال باشد.</p></noscript>
 <div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <header>
@@ -45,18 +47,21 @@
   <button class="send" id="send" type="submit" aria-label="ارسال">↑</button>
 </form>
 
-<dialog id="dlg">
-  <h3>تنظیمات روکسی</h3>
-  <label for="contacts">مخاطبین (هر خط: نام=شماره)</label>
-  <textarea id="contacts" rows="3" placeholder="مامان=09121234567&#10;علی=09351234567"></textarea>
-  <label for="memory">آنچه روکسی درباره‌ی شما یاد گرفته (قابل ویرایش، هر خط یک مورد)</label>
-  <textarea id="memory" rows="4" placeholder="اسم من رضاست&#10;قهوه‌ی تلخ دوست دارم"></textarea>
-  <label for="voice">صدای خواندن</label><select id="voice"></select>
-  <label for="pitch">عمق صدا (کمتر = بم‌تر)</label><input id="pitch" type="range" min="0.4" max="1.2" step="0.05">
-  <label class="chk"><input id="speakall" type="checkbox"> همه‌ی پاسخ‌ها را با صدا بخوان</label>
-  <button type="button" id="test">تست اتصال هوش مصنوعی</button><small id="testout"></small>
-  <small>گفتگوها، حافظه و مخاطبین روی سرور ذخیره و بین دستگاه‌های شما همگام می‌شوند. کلید API فقط روی سرور نگه داشته می‌شود و در مرورگر نیست.</small>
-  <div class="row"><button type="button" id="cancel">بستن</button><button type="button" class="ok" id="save">ذخیره</button></div>
+<dialog id="dlg" aria-labelledby="dlgtitle">
+  <div class="dsheet">
+    <div class="dhead"><b id="dlgtitle">تنظیمات روکسی</b><button class="icon" id="dx" type="button" aria-label="بستن">✕</button></div>
+    <p class="dhint">حافظه و مخاطبین روی سرور ذخیره می‌شوند و روی همه‌ی دستگاه‌هایت همگام‌اند.</p>
+    <label for="contacts">مخاطبین (هر خط: نام=شماره)</label>
+    <textarea id="contacts" rows="3" placeholder="مامان=09121234567&#10;علی=09351234567"></textarea>
+    <label for="memory">آنچه روکسی درباره‌ی شما یاد گرفته (هر خط یک مورد)</label>
+    <textarea id="memory" rows="4" placeholder="اسم من رضاست&#10;قهوه‌ی تلخ دوست دارم"></textarea>
+    <label for="voice">صدای خواندن</label><select id="voice"></select>
+    <label for="pitch">عمق صدا (کمتر = بم‌تر)</label><input id="pitch" type="range" min="0.4" max="1.2" step="0.05">
+    <label class="chk"><input id="speakall" type="checkbox"> همه‌ی پاسخ‌ها را با صدا بخوان</label>
+    <button type="button" id="test">تست اتصال هوش مصنوعی</button><small id="testout"></small>
+    <small class="dnote">کلید API فقط روی سرور نگه داشته می‌شود و در مرورگر نیست. گفتگوها، حافظه و مخاطبین با حساب تو روی سرور ذخیره می‌شوند.</small>
+    <div class="row"><button type="button" id="cancel">بستن</button><button type="button" class="ok" id="save">ذخیره</button></div>
+  </div>
 </dialog>
 
 <div id="login" hidden>
