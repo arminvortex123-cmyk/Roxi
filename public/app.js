@@ -632,7 +632,9 @@ $('#wake').addEventListener('click', () => {
 });
 
 $('#gear').addEventListener('click', openSettings);
+$('#dx').addEventListener('click', () => dlg.close());
 $('#cancel').addEventListener('click', () => dlg.close());
+dlg.addEventListener('click', (event) => { if (event.target === dlg) dlg.close(); });
 $('#save').addEventListener('click', async () => {
   await saveSettings();
   dlg.close();
