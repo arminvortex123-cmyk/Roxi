@@ -1,6 +1,6 @@
 /* ROXI service worker — پوسته‌ی اپ را کش می‌کند، API همیشه از شبکه می‌آید */
-const CACHE = 'roxi-v3';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png'];
+const CACHE = 'roxi-v4';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
